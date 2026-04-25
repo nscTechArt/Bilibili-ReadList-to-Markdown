@@ -32,9 +32,13 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 
 READLIST_API = "https://api.bilibili.com/x/article/list/web/articles"
 ARTICLE_API = "https://api.bilibili.com/x/article/view"
+OPUS_DETAIL_API = "https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail"
 READLIST_URL = "https://www.bilibili.com/read/readlist/rl{rlid}"
 ARTICLE_URL = "https://www.bilibili.com/read/cv{cvid}"
 RETRYABLE_API_CODES = {-509}
+PLACEHOLDER_ARTICLE_BODIES = {
+    "请将App客户端升级至最新版本后观看",
+}
 
 
 class ExportError(Exception):
@@ -114,6 +118,10 @@ def collapse_blank_lines(text: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip() + "\n"
+
+
+def is_placeholder_article_body(text: str) -> bool:
+    return html.unescape(text or "").strip() in PLACEHOLDER_ARTICLE_BODIES
 
 
 class BilibiliSession:
@@ -269,9 +277,29 @@ class MarkdownConverter:
                 parts.append(self._format_rich_insert(insert, cvid))
         return collapse_blank_lines("".join(parts))
 
+    def opus_detail_to_markdown(self, item: dict[str, Any], cvid: int) -> str:
+        parts: list[str] = []
+        modules = item.get("modules") or []
+        for module in modules:
+            if not isinstance(module, dict):
+                continue
+            content = module.get("module_content")
+            if not isinstance(content, dict):
+                continue
+            for paragraph in content.get("paragraphs") or []:
+                if isinstance(paragraph, dict):
+                    rendered = self._opus_paragraph_to_md(paragraph, cvid).strip()
+                    if rendered:
+                        parts.append(rendered)
+        return collapse_blank_lines("\n\n".join(parts)) if parts else ""
+
     def json_content_to_markdown(self, value: Any, cvid: int) -> str:
         if isinstance(value, dict) and "ops" in value:
             return self.opus_to_markdown(value, cvid)
+        if isinstance(value, dict) and "modules" in value:
+            return self.opus_detail_to_markdown(value, cvid)
+        if isinstance(value, dict) and isinstance(value.get("item"), dict):
+            return self.opus_detail_to_markdown(value["item"], cvid)
         if isinstance(value, list):
             return self.opus_to_markdown({"ops": value}, cvid)
         if isinstance(value, dict):
@@ -285,12 +313,74 @@ class MarkdownConverter:
         stripped = content.strip()
         if not stripped:
             return ""
+        if is_placeholder_article_body(stripped):
+            return ""
         if stripped[0] in "[{":
             try:
                 return self.json_content_to_markdown(json.loads(stripped), cvid)
             except json.JSONDecodeError:
                 pass
         return self.html_to_markdown(content, cvid)
+
+    def _opus_paragraph_to_md(self, paragraph: dict[str, Any], cvid: int) -> str:
+        text = paragraph.get("text")
+        if isinstance(text, dict):
+            nodes = text.get("nodes") or []
+            return "".join(self._opus_node_to_md(node, cvid) for node in nodes if isinstance(node, dict))
+
+        for key in ("image", "pic", "pictures"):
+            value = paragraph.get(key)
+            if isinstance(value, dict):
+                return self._opus_image_to_md(value, cvid)
+            if isinstance(value, list):
+                return "\n\n".join(
+                    self._opus_image_to_md(image, cvid) for image in value if isinstance(image, dict)
+                )
+        return ""
+
+    def _opus_node_to_md(self, node: dict[str, Any], cvid: int) -> str:
+        node_type = str(node.get("type") or "")
+        if node_type == "TEXT_NODE_TYPE_WORD":
+            word = node.get("word") or {}
+            if not isinstance(word, dict):
+                return ""
+            text = str(word.get("words") or word.get("text") or "")
+            return self._apply_opus_word_style(text, word)
+
+        for key in ("emoji", "at", "topic"):
+            value = node.get(key)
+            if isinstance(value, dict):
+                return str(value.get("text") or value.get("orig_text") or "")
+
+        for key in ("image", "pic", "native_image"):
+            value = node.get(key)
+            if isinstance(value, dict):
+                return self._opus_image_to_md(value, cvid)
+
+        text = node.get("text") or node.get("orig_text")
+        return str(text) if text else ""
+
+    def _apply_opus_word_style(self, text: str, word: dict[str, Any]) -> str:
+        if not text:
+            return ""
+        style = word.get("style") or {}
+        if isinstance(style, dict):
+            if style.get("bold"):
+                text = f"**{text}**"
+            if style.get("italic"):
+                text = f"*{text}*"
+            if style.get("strike") or style.get("delete"):
+                text = f"~~{text}~~"
+        link = word.get("jump_url") or word.get("url")
+        if link:
+            text = f"[{markdown_escape(text)}]({normalize_url(str(link))})"
+        return text
+
+    def _opus_image_to_md(self, image: dict[str, Any], cvid: int) -> str:
+        url = image.get("url") or image.get("src") or image.get("img_src")
+        alt = str(image.get("alt") or image.get("text") or "")
+        local = self.images.download(str(url or ""), cvid, alt)
+        return f"![{markdown_escape(alt)}]({local})" if local else ""
 
     def _format_text_insert(self, text: str, attr: dict[str, Any], ordered_index: int) -> str:
         if not text:
@@ -546,11 +636,22 @@ class ReadlistExporter:
             if not markdown.strip():
                 markdown = self.converter.content_to_markdown(str(data.get("content") or ""), cvid)
             if not markdown.strip():
+                opus_id = self._opus_id_from_article_data(data, opus)
+                if opus_id:
+                    markdown = self.fetch_opus_detail_markdown(opus_id, cvid)
+            if not markdown.strip():
                 raise ExportError(f"cv{cvid} API 正文为空")
             return ArticleData(cvid, title, author, publish_time, markdown, ARTICLE_URL.format(cvid=cvid))
         except ExportError as exc:
             print(f"API 获取 cv{cvid} 失败，尝试页面解析: {exc}", file=sys.stderr)
             return self.fetch_article_from_page(cvid, fallback_item)
+
+    def fetch_opus_detail_markdown(self, opus_id: int, cvid: int) -> str:
+        data = self.http.get_json(OPUS_DETAIL_API, params={"id": opus_id})
+        item = data.get("item")
+        if not isinstance(item, dict):
+            return ""
+        return self.converter.opus_detail_to_markdown(item, cvid)
 
     def fetch_readlist_from_page(self, rlid: int) -> tuple[ReadlistInfo, list[ArticleItem]]:
         url = READLIST_URL.format(rlid=rlid)
@@ -660,6 +761,19 @@ class ReadlistExporter:
             publish_time=self._int_or_none(raw.get("publish_time")),
             summary=str(raw.get("summary") or ""),
         )
+
+    def _opus_id_from_article_data(self, data: dict[str, Any], opus: Any) -> int | None:
+        if isinstance(opus, dict):
+            for key in ("opus_id", "id", "id_str"):
+                opus_id = self._int_or_none(opus.get(key))
+                if opus_id:
+                    return opus_id
+            version = opus.get("version")
+            if isinstance(version, dict):
+                opus_id = self._int_or_none(version.get("opus_id"))
+                if opus_id:
+                    return opus_id
+        return self._int_or_none(data.get("opus_id"))
 
     def _extract_initial_state(self, html_text: str) -> dict[str, Any]:
         marker = "__INITIAL_STATE__"
