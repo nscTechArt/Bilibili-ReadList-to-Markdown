@@ -34,6 +34,7 @@ READLIST_API = "https://api.bilibili.com/x/article/list/web/articles"
 ARTICLE_API = "https://api.bilibili.com/x/article/view"
 READLIST_URL = "https://www.bilibili.com/read/readlist/rl{rlid}"
 ARTICLE_URL = "https://www.bilibili.com/read/cv{cvid}"
+RETRYABLE_API_CODES = {-509}
 
 
 class ExportError(Exception):
@@ -170,19 +171,26 @@ class BilibiliSession:
         raise ExportError(f"请求失败: {url}; {last_error}") from last_error
 
     def get_json(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        response = self.request(url, params=params)
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ExportError(f"JSON 解析失败: {response.url}") from exc
-        code = payload.get("code")
-        if code != 0:
+        last_error = ""
+        for attempt in range(self.retries + 1):
+            response = self.request(url, params=params)
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise ExportError(f"JSON 解析失败: {response.url}") from exc
+            code = payload.get("code")
+            if code == 0:
+                data = payload.get("data")
+                if not isinstance(data, dict):
+                    raise ExportError(f"B站接口缺少 data 对象: {response.url}")
+                return data
+
             message = payload.get("message") or payload.get("msg") or "unknown"
-            raise ExportError(f"B站接口异常 code={code}, message={message}, url={response.url}")
-        data = payload.get("data")
-        if not isinstance(data, dict):
-            raise ExportError(f"B站接口缺少 data 对象: {response.url}")
-        return data
+            last_error = f"B站接口异常 code={code}, message={message}, url={response.url}"
+            if code not in RETRYABLE_API_CODES or attempt >= self.retries:
+                break
+            time.sleep(min(10.0 * (attempt + 1), 60.0))
+        raise ExportError(last_error)
 
 
 class ImageStore:
