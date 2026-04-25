@@ -39,6 +39,8 @@ RETRYABLE_API_CODES = {-509}
 PLACEHOLDER_ARTICLE_BODIES = {
     "请将App客户端升级至最新版本后观看",
 }
+LOCAL_CV_RE = re.compile(r"^- CV: cv(\d+)\s*$")
+LOCAL_SOURCE_RE = re.compile(r"^- 来源: https://www\.bilibili\.com/read/cv(\d+)\s*$")
 
 
 class ExportError(Exception):
@@ -540,6 +542,7 @@ class ReadlistExporter:
         page_size: int = 100,
         max_pages: int = 50,
         playwright_fallback: bool = False,
+        refresh_existing: bool = False,
     ) -> None:
         self.out_dir = out_dir
         self.http = BilibiliSession(cookie=cookie, retries=retries, timeout=timeout, delay=delay)
@@ -548,6 +551,7 @@ class ReadlistExporter:
         self.page_size = page_size
         self.max_pages = max_pages
         self.playwright_fallback = playwright_fallback
+        self.refresh_existing = refresh_existing
 
     def export(self, source: str) -> None:
         rlid = extract_rlid(source)
@@ -557,8 +561,18 @@ class ReadlistExporter:
             raise ExportError("未获取到文章列表")
 
         merged_parts = [self._readlist_header(info)]
-        used_names: set[str] = set()
+        local_articles = {} if self.refresh_existing else self._local_article_index()
+        used_names = {path.name for path in local_articles.values()}
         for index, item in enumerate(articles, 1):
+            local_path = local_articles.get(item.cvid)
+            if local_path:
+                print(
+                    f"[{index}/{len(articles)}] cv{item.cvid} {item.title} - 跳过已存在: {local_path.name}",
+                    file=sys.stderr,
+                )
+                merged_parts.append(f"\n\n---\n\n{local_path.read_text(encoding='utf-8')}")
+                continue
+
             print(f"[{index}/{len(articles)}] cv{item.cvid} {item.title}", file=sys.stderr)
             article = self.fetch_article(item.cvid, item)
             body = self._article_document(article)
@@ -571,6 +585,37 @@ class ReadlistExporter:
             merged_name = "合集.md"
         (self.out_dir / merged_name).write_text(collapse_blank_lines("\n".join(merged_parts)), encoding="utf-8")
         print(f"完成: {self.out_dir}", file=sys.stderr)
+
+    def _local_article_index(self) -> dict[int, Path]:
+        if not self.out_dir.exists():
+            return {}
+        result: dict[int, Path] = {}
+        for path in sorted(self.out_dir.glob("*.md")):
+            cvid = self._local_article_cvid(path)
+            if cvid and cvid not in result:
+                result[cvid] = path
+        return result
+
+    def _local_article_cvid(self, path: Path) -> int | None:
+        cv_id: int | None = None
+        source_id: int | None = None
+        try:
+            with path.open(encoding="utf-8") as file:
+                for line_number, line in enumerate(file, 1):
+                    if line_number > 12:
+                        break
+                    cv_match = LOCAL_CV_RE.match(line)
+                    if cv_match:
+                        cv_id = int(cv_match.group(1))
+                        continue
+                    source_match = LOCAL_SOURCE_RE.match(line)
+                    if source_match:
+                        source_id = int(source_match.group(1))
+        except OSError:
+            return None
+        if cv_id and source_id and cv_id == source_id:
+            return cv_id
+        return None
 
     def fetch_readlist(self, rlid: int) -> tuple[ReadlistInfo, list[ArticleItem]]:
         collected: list[ArticleItem] = []
@@ -915,6 +960,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--page-size", type=int, default=100, help="文集分页大小，默认 100")
     parser.add_argument("--max-pages", type=int, default=50, help="最多尝试分页数，默认 50")
     parser.add_argument("--no-images", action="store_true", help="不下载图片，保留远程图片 URL")
+    parser.add_argument("--refresh-existing", action="store_true", help="重新抓取已存在的文章，默认跳过")
     parser.add_argument(
         "--playwright-fallback",
         action="store_true",
@@ -936,6 +982,7 @@ def main(argv: list[str] | None = None) -> int:
             page_size=args.page_size,
             max_pages=args.max_pages,
             playwright_fallback=args.playwright_fallback,
+            refresh_existing=args.refresh_existing,
         )
         exporter.export(args.readlist)
         return 0

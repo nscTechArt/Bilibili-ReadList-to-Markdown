@@ -47,6 +47,14 @@ python bilibili_readlist_exporter.py rl933813 \
   --playwright-fallback
 ```
 
+默认增量导出：输出目录里已存在 `- CV: cv数字` 和对应 `- 来源: https://www.bilibili.com/read/cv数字` 的单篇 Markdown 时，脚本会跳过该文章的网络抓取，并复用本地文件生成合集 Markdown。
+
+强制重新抓取已存在文章：
+
+```bash
+python bilibili_readlist_exporter.py rl933813 -o output --refresh-existing
+```
+
 输出结构：
 
 ```text
@@ -86,6 +94,8 @@ pandoc output/合集标题.md -o output/合集标题.pdf \
 文章列表优先调用 `https://api.bilibili.com/x/article/list/web/articles`，正文优先调用 `https://api.bilibili.com/x/article/view`；接口失败或正文为空时，脚本会抓取网页 HTML，用 BeautifulSoup 解析正文区域。
 
 图片下载使用 URL 的 SHA1 前 16 位作为文件名，同一 URL 只下载 1 次；Markdown 中图片路径写成相对路径，例如 `images/cv123/abcdef.jpg`。
+
+增量导出以单篇 Markdown 头部的 CV 元数据作为本地索引；需要覆盖本地旧内容时使用 `--refresh-existing`。
 
 重试机制默认 2 次，429/5xx 和网络异常会重试；`--delay` 控制请求间隔，用于降低 412/风控概率。
 
