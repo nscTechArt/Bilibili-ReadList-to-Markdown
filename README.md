@@ -12,12 +12,6 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Pandoc 转 PDF：
-
-```bash
-brew install pandoc basictex
-```
-
 ## 使用
 
 ```bash
@@ -57,28 +51,6 @@ output/
 └── images/
     ├── cvxxxx/
     └── cvyyyy/
-```
-
-## PDF 转换
-
-单篇 Markdown 转 PDF：
-
-```bash
-pandoc output/001_文章标题.md -o output/001_文章标题.pdf --pdf-engine=xelatex
-```
-
-合集转 PDF：
-
-```bash
-pandoc output/合集标题.md -o output/合集标题.pdf --pdf-engine=xelatex
-```
-
-中文字体缺失时指定字体：
-
-```bash
-pandoc output/合集标题.md -o output/合集标题.pdf \
-  --pdf-engine=xelatex \
-  -V CJKmainfont="PingFang SC"
 ```
 
 ## 关键实现
