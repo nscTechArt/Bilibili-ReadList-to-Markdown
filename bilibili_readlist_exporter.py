@@ -7,7 +7,7 @@ Primary data source:
   - https://api.bilibili.com/x/article/view?id=<cvid>
 
 The script keeps a conservative fallback path that parses article/readlist pages
-with BeautifulSoup, and can optionally use Playwright-rendered HTML.
+with BeautifulSoup.
 """
 
 from __future__ import annotations
@@ -541,7 +541,6 @@ class ReadlistExporter:
         images: bool = True,
         page_size: int = 100,
         max_pages: int = 50,
-        playwright_fallback: bool = False,
         refresh_existing: bool = False,
     ) -> None:
         self.out_dir = out_dir
@@ -550,7 +549,6 @@ class ReadlistExporter:
         self.converter = MarkdownConverter(self.image_store)
         self.page_size = page_size
         self.max_pages = max_pages
-        self.playwright_fallback = playwright_fallback
         self.refresh_existing = refresh_existing
 
     def export(self, source: str) -> None:
@@ -753,37 +751,9 @@ class ReadlistExporter:
         )
 
     def fetch_html(self, url: str) -> str:
-        if self.playwright_fallback:
-            try:
-                rendered = self.fetch_html_with_playwright(url)
-                if rendered:
-                    return rendered
-            except Exception as exc:  # noqa: BLE001
-                print(f"Playwright 渲染失败，改用 requests: {exc}", file=sys.stderr)
         response = self.http.request(url, headers={"Referer": "https://www.bilibili.com/"})
         response.encoding = response.apparent_encoding or "utf-8"
         return response.text
-
-    def fetch_html_with_playwright(self, url: str) -> str:
-        try:
-            from playwright.sync_api import sync_playwright
-        except ImportError as exc:
-            raise ExportError("未安装 Playwright；执行 pip install playwright && playwright install chromium") from exc
-
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
-                user_agent=self.http.session.headers.get("User-Agent"),
-                extra_http_headers={
-                    "Cookie": self.http.session.headers.get("Cookie", ""),
-                    "Referer": "https://www.bilibili.com/",
-                },
-            )
-            page = context.new_page()
-            page.goto(url, wait_until="networkidle", timeout=self.http.timeout * 1000)
-            content = page.content()
-            browser.close()
-            return content
 
     def _readlist_info_from_api(self, rlid: int, data: dict[str, Any]) -> ReadlistInfo:
         raw = data.get("list") or {}
@@ -961,11 +931,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-pages", type=int, default=50, help="最多尝试分页数，默认 50")
     parser.add_argument("--no-images", action="store_true", help="不下载图片，保留远程图片 URL")
     parser.add_argument("--refresh-existing", action="store_true", help="重新抓取已存在的文章，默认跳过")
-    parser.add_argument(
-        "--playwright-fallback",
-        action="store_true",
-        help="页面解析回退时使用 Playwright 渲染 HTML，需要额外安装 playwright",
-    )
     return parser
 
 
@@ -981,7 +946,6 @@ def main(argv: list[str] | None = None) -> int:
             images=not args.no_images,
             page_size=args.page_size,
             max_pages=args.max_pages,
-            playwright_fallback=args.playwright_fallback,
             refresh_existing=args.refresh_existing,
         )
         exporter.export(args.readlist)

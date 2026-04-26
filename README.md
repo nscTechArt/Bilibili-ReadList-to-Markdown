@@ -12,13 +12,6 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Playwright 作为 JS 渲染回退方案时再安装：
-
-```bash
-pip install playwright
-playwright install chromium
-```
-
 Pandoc 转 PDF：
 
 ```bash
@@ -43,8 +36,7 @@ python bilibili_readlist_exporter.py rl933813 -o output --cookie-file cookie.txt
 python bilibili_readlist_exporter.py rl933813 \
   -o output \
   --delay 1.5 \
-  --retries 3 \
-  --playwright-fallback
+  --retries 3
 ```
 
 默认增量导出：输出目录里已存在 `- CV: cv数字` 和对应 `- 来源: https://www.bilibili.com/read/cv数字` 的单篇 Markdown 时，脚本会跳过该文章的网络抓取，并复用本地文件生成合集 Markdown。
@@ -107,4 +99,4 @@ pandoc output/合集标题.md -o output/合集标题.pdf \
 
 图片失效：远程图片已删除、URL 带过期参数或网络被拦截；可用 `--no-images` 保留原始远程 URL。
 
-页面结构变化：先使用 API 路径；若 API 返回字段变化，启用 `--playwright-fallback` 让脚本读取浏览器渲染后的 HTML。
+页面结构变化：先使用 API 路径；若 API 返回字段变化，脚本会尝试抓取网页 HTML 并用 BeautifulSoup 解析。

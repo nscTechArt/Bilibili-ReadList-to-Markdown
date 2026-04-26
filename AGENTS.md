@@ -4,8 +4,8 @@
 
 This repository contains a single Python CLI tool for exporting Bilibili readlists to Markdown.
 
-- `bilibili_readlist_exporter.py`: main application module, including CLI parsing, Bilibili API access, HTML fallback parsing, image downloading, and Markdown generation.
-- `tests/`: unit tests. Current coverage focuses on incremental export behavior in `tests/test_incremental_export.py`.
+- `bilibili_readlist_exporter.py`: main application module, including CLI parsing, Bilibili API access, requests/BeautifulSoup HTML fallback parsing, image downloading, and Markdown generation.
+- `tests/`: optional unit tests. Create this directory when adding tests.
 - `README.md`: user-facing install and usage documentation.
 - `requirements.txt`: runtime dependencies.
 - `output/` and `cookie.txt`: local generated data and credentials; both are ignored by Git.
@@ -20,16 +20,16 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Run the test suite:
+Run the test suite when `tests/` exists:
 
 ```bash
-python -m unittest discover -s tests
+.venv/bin/python -m unittest discover -s tests
 ```
 
 Run the exporter locally:
 
 ```bash
-python bilibili_readlist_exporter.py rl933813 -o output --cookie-file cookie.txt
+.venv/bin/python bilibili_readlist_exporter.py "https://www.bilibili.com/read/readlist/rl971824" -o output/职场相关 --cookie-file cookie.txt
 ```
 
 Use `--refresh-existing` when a change needs to re-fetch articles already present in `output/`.
