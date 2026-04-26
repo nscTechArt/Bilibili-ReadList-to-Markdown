@@ -24,6 +24,15 @@ python bilibili_readlist_exporter.py "https://www.bilibili.com/read/readlist/rl9
 python bilibili_readlist_exporter.py rl933813 -o output --cookie-file cookie.txt
 ```
 
+获取 Cookie：
+
+1. 在浏览器登录 Bilibili，打开目标文集页面。
+2. 打开开发者工具的 Network/网络 面板，刷新页面。
+3. 点开任意 `bilibili.com` 请求，在 Request Headers/请求头 中复制整行 `Cookie` 的值。
+4. 新建 `cookie.txt`，把复制的 Cookie 内容原样写入文件。
+
+`cookie.txt` 包含登录凭据，不要提交到 Git 或分享给他人；本项目已在 `.gitignore` 忽略该文件。
+
 常用参数：
 
 ```bash
